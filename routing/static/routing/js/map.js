@@ -1,23 +1,29 @@
 /**
- * MapLibre GL JS cartographic renderer using OpenFreeMap Positron vector tiles.
+ * MapLibre GL JS cartographic renderer supporting OpenFreeMap Positron (Day) and Dark (Night).
  */
 import { escapeHtml, formatDetour, formatPrice } from "./utils.js";
 
-const OPENFREEMAP_STYLE = "https://tiles.openfreemap.org/styles/positron";
+const MAP_STYLES = {
+  light: "https://tiles.openfreemap.org/styles/positron",
+  dark: "https://tiles.openfreemap.org/styles/dark",
+};
 
 export class DispatchMap {
-  constructor(containerId, { onStopMarkerClick = null } = {}) {
+  constructor(containerId, { theme = "light", onStopMarkerClick = null } = {}) {
     this.containerId = containerId;
+    this.theme = theme === "dark" ? "dark" : "light";
     this.onStopMarkerClick = onStopMarkerClick;
     this.markers = [];
     this.stopMarkers = new Map();
     this.stopCoords = new Map();
     this.isReady = false;
     this.pendingRoute = null;
+    this.currentRoute = null;
+    this.activeStopNumber = null;
 
     this.map = new maplibregl.Map({
       container: containerId,
-      style: OPENFREEMAP_STYLE,
+      style: MAP_STYLES[this.theme],
       center: [-98.5795, 39.8283],
       zoom: 3.6,
       attributionControl: { compact: true },
@@ -26,54 +32,91 @@ export class DispatchMap {
     this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
 
     const containerEl = document.getElementById(containerId);
+    let prevWidth = containerEl ? containerEl.clientWidth : 0;
     if (containerEl && typeof ResizeObserver !== "undefined") {
       this._resizeObserver = new ResizeObserver(() => {
-        if (containerEl.clientWidth > 0 && containerEl.clientHeight > 0) {
+        const w = containerEl.clientWidth;
+        const h = containerEl.clientHeight;
+        if (w > 0 && h > 0) {
           this.map.resize();
+          if (Math.abs(w - prevWidth) > 100 && this.currentRoute && this.activeStopNumber == null) {
+            this.fitRoute({ duration: 0, clearPopups: false });
+          }
+          prevWidth = w;
         }
       });
       this._resizeObserver.observe(containerEl);
     }
 
-    this.map.on("load", () => {
+    // Handles both initial map load and full style swaps (Day <-> Night) deterministically.
+    this.map.on("style.load", () => {
       this.isReady = true;
       this.map.resize();
+      this._ensureRouteLayers();
 
+      const routeToDraw = this.pendingRoute || this.currentRoute;
+      if (routeToDraw) {
+        const isFreshRoute = Boolean(this.pendingRoute);
+        const savedActive = this.activeStopNumber;
+        this.pendingRoute = null;
+        this.renderRoute(routeToDraw, { skipFit: !isFreshRoute });
+        if (!isFreshRoute && savedActive != null) {
+          this._setActiveMarker(savedActive);
+        }
+      }
+    });
+  }
+
+  _ensureRouteLayers() {
+    const casingColor = this.theme === "dark" ? "#0E1215" : "#FDFBF7";
+    const lineColor = this.theme === "dark" ? "#34A573" : "#1B5E3F";
+
+    if (!this.map.getSource("route-line")) {
       this.map.addSource("route-line", {
         type: "geojson",
         data: { type: "FeatureCollection", features: [] },
       });
+    }
 
+    if (!this.map.getLayer("route-casing")) {
       this.map.addLayer({
         id: "route-casing",
         type: "line",
         source: "route-line",
         layout: { "line-join": "round", "line-cap": "round" },
         paint: {
-          "line-color": "#FDFBF7",
+          "line-color": casingColor,
           "line-width": 7,
-          "line-opacity": 0.9,
+          "line-opacity": 0.92,
         },
       });
+    } else {
+      this.map.setPaintProperty("route-casing", "line-color", casingColor);
+    }
 
+    if (!this.map.getLayer("route-corridor")) {
       this.map.addLayer({
         id: "route-corridor",
         type: "line",
         source: "route-line",
         layout: { "line-join": "round", "line-cap": "round" },
         paint: {
-          "line-color": "#1B5E3F",
+          "line-color": lineColor,
           "line-width": 4,
-          "line-opacity": 0.95,
+          "line-opacity": 0.96,
         },
       });
+    } else {
+      this.map.setPaintProperty("route-corridor", "line-color", lineColor);
+    }
+  }
 
-      if (this.pendingRoute) {
-        const queued = this.pendingRoute;
-        this.pendingRoute = null;
-        this.renderRoute(queued);
-      }
-    });
+  setTheme(nextTheme) {
+    const target = nextTheme === "dark" ? "dark" : "light";
+    if (target === this.theme) return;
+    this.theme = target;
+    this.isReady = false;
+    this.map.setStyle(MAP_STYLES[target], { diff: false });
   }
 
   clearMarkers() {
@@ -83,15 +126,18 @@ export class DispatchMap {
     this.markers = [];
     this.stopMarkers.clear();
     this.stopCoords.clear();
+    this.activeStopNumber = null;
   }
 
-  renderRoute(routeData) {
+  renderRoute(routeData, { skipFit = false } = {}) {
+    this.currentRoute = routeData;
     if (!this.isReady) {
       this.pendingRoute = routeData;
       return;
     }
 
     this.map.resize();
+    this._ensureRouteLayers();
 
     const lineFeature = routeData.route_geojson.features.find(
       (f) => f.geometry && f.geometry.type === "LineString"
@@ -172,21 +218,42 @@ export class DispatchMap {
       this.stopCoords.set(stop.stop_number, [stop.lon, stop.lat]);
     }
 
-    const bbox = routeData.route.bounding_box;
+    if (!skipFit) {
+      this.fitRoute({ clearPopups: false });
+    }
+  }
+
+  closeAllPopups() {
+    for (const marker of this.markers) {
+      const popup = marker.getPopup();
+      if (popup && popup.isOpen()) {
+        marker.togglePopup();
+      }
+    }
+  }
+
+  fitRoute({ duration = 650, clearPopups = true } = {}) {
+    if (!this.currentRoute) return;
+    if (clearPopups) {
+      this.closeAllPopups();
+      this._setActiveMarker(null);
+    }
+    const bbox = this.currentRoute.route.bounding_box;
     if (Array.isArray(bbox) && bbox.length === 4) {
       this.map.fitBounds(
         [
           [bbox[0], bbox[1]],
           [bbox[2], bbox[3]],
         ],
-        { padding: { top: 48, right: 48, bottom: 58, left: 48 }, duration: 700 }
+        { padding: { top: 56, right: 56, bottom: 60, left: 56 }, duration }
       );
     }
   }
 
   _setActiveMarker(stopNumber) {
+    this.activeStopNumber = stopNumber;
     for (const [num, marker] of this.stopMarkers.entries()) {
-      marker.getElement().classList.toggle("is-active", num === stopNumber);
+      marker.getElement().classList.toggle("is-active", stopNumber !== null && num === stopNumber);
     }
   }
 

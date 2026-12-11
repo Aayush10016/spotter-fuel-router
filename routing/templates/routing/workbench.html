@@ -6,6 +6,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Spotter Freight Dispatch Atlas — Optimal Highway Fuel Routing</title>
 
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("spotter-theme");
+        var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+        document.documentElement.dataset.theme = saved || (prefersDark ? "dark" : "light");
+      } catch (e) {
+        document.documentElement.dataset.theme = "light";
+      }
+    })();
+  </script>
+
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
@@ -20,17 +32,49 @@
 </head>
 <body>
   <div class="atlas-shell">
-    <!-- Left Docked Dispatch Sidebar (32% desktop) -->
+    <!-- Left Docked Dispatch Sidebar (34% desktop) -->
     <aside class="dispatch-sidebar" id="dispatch-sidebar">
       <header class="dispatch-header">
         <div class="brand-row">
           <span class="interstate-shield" aria-hidden="true">US</span>
-          <div>
+          <div class="brand-copy">
             <h1 class="brand-title">Freight Dispatch Atlas</h1>
-            <p class="brand-subtitle">Exact O(N) Highway Fuel Optimization · {{ station_count|default:"0" }} US Stations</p>
+            <p class="brand-subtitle">Exact O(N) Fuel Router · {{ station_count|default:"0" }} US Stations</p>
+          </div>
+          <div class="header-controls">
+            <button
+              type="button"
+              id="btn-history-toggle"
+              class="btn-header-pill"
+              aria-expanded="false"
+              aria-controls="history-drawer"
+              title="Recent computed corridors"
+            >
+              <span>History</span>
+              <span id="history-count-badge" class="pill-count" hidden>0</span>
+            </button>
+            <button
+              type="button"
+              id="btn-theme-toggle"
+              class="btn-header-pill"
+              aria-label="Toggle color theme"
+              title="Switch Day / Night dispatch theme"
+            >
+              <span id="theme-icon" aria-hidden="true">☀</span>
+              <span id="theme-label">Day</span>
+            </button>
           </div>
         </div>
       </header>
+
+      <!-- Collapsible Recent Saved Corridors -->
+      <section id="history-drawer" class="panel-card history-drawer" hidden>
+        <div class="ledger-header">
+          <span class="section-eyebrow">Recent Dispatches</span>
+          <span class="mono-tag">0 API calls to reload</span>
+        </div>
+        <div id="history-list" class="history-list"></div>
+      </section>
 
       <!-- Route Planner Form -->
       <section class="panel-card planner-card">
@@ -38,7 +82,7 @@
           <div class="route-endpoints-wrap">
             <div class="route-endpoints-inputs">
               <div class="field-group">
-                <label class="field-label" for="input-start">Origin (City/State, ZIP, Address, or Lat/Lon)</label>
+                <label class="field-label" for="input-start">Origin (City/ST, ZIP, Address, or Lat/Lon)</label>
                 <input
                   id="input-start"
                   name="start"
@@ -46,6 +90,7 @@
                   class="text-input"
                   placeholder="e.g. Los Angeles, CA"
                   value="Los Angeles, CA"
+                  autocomplete="off"
                   required
                 />
               </div>
@@ -59,6 +104,7 @@
                   class="text-input"
                   placeholder="e.g. New York, NY"
                   value="New York, NY"
+                  autocomplete="off"
                   required
                 />
               </div>
@@ -75,7 +121,10 @@
           </div>
 
           <details class="tank-params">
-            <summary class="tank-params-toggle">Vehicle &amp; Tank Parameters (500 mi max · 10 MPG)</summary>
+            <summary class="tank-params-toggle">
+              <span>Vehicle &amp; Tank Parameters</span>
+              <span id="tank-range-preview" class="mono-tag">50.0 gal · 0 mi res</span>
+            </summary>
             <div class="tank-params-grid">
               <div class="field-group">
                 <label class="field-label" for="input-initial-fuel">Initial Fuel (gal)</label>
@@ -134,6 +183,7 @@
           </div>
 
           <button type="submit" id="btn-optimize" class="btn-primary">
+            <span class="btn-spinner" aria-hidden="true"></span>
             <span class="btn-label">Compute Optimal Fuel Plan</span>
           </button>
         </form>
@@ -144,30 +194,46 @@
         </div>
       </section>
 
-      <!-- Results Workspace (Hidden until route is computed or loaded) -->
+      <!-- Computing Shimmer Skeleton -->
+      <section id="loading-skeleton" class="panel-card loading-skeleton" hidden aria-live="polite">
+        <div class="skeleton-line skeleton-title"></div>
+        <div class="skeleton-grid">
+          <div class="skeleton-box"></div>
+          <div class="skeleton-box"></div>
+          <div class="skeleton-box"></div>
+          <div class="skeleton-box"></div>
+        </div>
+        <div class="skeleton-line skeleton-bar"></div>
+      </section>
+
+      <!-- Results Workspace -->
       <div id="results-container" class="results-container" hidden>
         <!-- Freight Dispatch Ledger Summary -->
         <section class="panel-card ledger-card">
           <div class="ledger-header">
             <span class="section-eyebrow">Route Dispatch Ledger</span>
-            <span id="ledger-route-tag" class="mono-tag">—</span>
+            <span id="ledger-route-tag" class="route-pill">—</span>
           </div>
           <div class="ledger-grid">
             <div class="ledger-cell">
               <span class="cell-label">En-Route Fuel Cost</span>
               <strong id="val-total-cost" class="cell-value accent-green">—</strong>
+              <span id="val-full-trip" class="cell-sub">—</span>
             </div>
             <div class="ledger-cell">
               <span class="cell-label">Total Distance</span>
               <strong id="val-distance" class="cell-value">—</strong>
+              <span id="val-ending-fuel" class="cell-sub">—</span>
             </div>
             <div class="ledger-cell">
-              <span class="cell-label">Purchased / Avg $/gal</span>
+              <span class="cell-label">Purchased / Avg Price</span>
               <strong id="val-gal-avg" class="cell-value">—</strong>
+              <span id="val-corridor-avg" class="cell-sub">—</span>
             </div>
             <div class="ledger-cell">
-              <span class="cell-label">Est. Savings vs Corridor</span>
+              <span class="cell-label">Savings vs Corridor</span>
               <strong id="val-savings" class="cell-value accent-amber">—</strong>
+              <span id="val-savings-pct" class="cell-sub">—</span>
             </div>
           </div>
         </section>
@@ -220,9 +286,28 @@
       </section>
     </aside>
 
-    <!-- Right MapLibre Cartographic Canvas (68% desktop) -->
+    <!-- Right MapLibre Cartographic Canvas (66% desktop) -->
     <main class="map-stage">
       <div id="map-canvas" class="map-canvas"></div>
+
+      <!-- Desktop Floating Corridor Summary HUD -->
+      <div id="map-hud" class="map-hud" hidden>
+        <div class="map-hud-route" id="map-hud-route">—</div>
+        <div class="map-hud-meta" id="map-hud-meta">—</div>
+      </div>
+
+      <!-- Fit Corridor Floating Control (below top-right zoom controls) -->
+      <button
+        type="button"
+        id="btn-fit-route"
+        class="map-fit-btn"
+        title="Fit entire corridor in view"
+        aria-label="Fit entire corridor in view"
+        hidden
+      >
+        ⤢ Fit
+      </button>
+
       <div class="map-legend" aria-label="Map Legend">
         <span class="legend-item"><i class="swatch swatch-origin"></i>Origin</span>
         <span class="legend-item"><i class="swatch swatch-stop"></i>Fuel Stop</span>

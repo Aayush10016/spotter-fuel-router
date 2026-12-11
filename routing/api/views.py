@@ -88,6 +88,52 @@ class RouteDetailView(APIView):
         return response
 
 
+class RouteListView(APIView):
+    """GET /api/v1/routes/ — recent unique saved corridor optimizations."""
+
+    def get(self, request: Request) -> Response:
+        rows = PlannedRoute.objects.only(
+            "id",
+            "start_query",
+            "finish_query",
+            "provider",
+            "total_distance_miles",
+            "total_fuel_cost_usd",
+            "stops_count",
+            "created_at",
+        )[:40]
+
+        results = []
+        seen_keys: set[tuple[str, str, int, float]] = set()
+        for row in rows:
+            key = (
+                row.start_query.strip().lower(),
+                row.finish_query.strip().lower(),
+                row.stops_count,
+                float(row.total_fuel_cost_usd),
+            )
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            results.append(
+                {
+                    "route_id": str(row.id),
+                    "start_query": row.start_query,
+                    "finish_query": row.finish_query,
+                    "provider": row.provider,
+                    "total_distance_miles": round(float(row.total_distance_miles), 2),
+                    "total_fuel_cost_usd": float(row.total_fuel_cost_usd),
+                    "stops_count": row.stops_count,
+                    "map_url": request.build_absolute_uri(f"/map/{row.id}/"),
+                    "created_at": row.created_at.isoformat(),
+                }
+            )
+            if len(results) >= 8:
+                break
+
+        return Response({"routes": results}, status=status.HTTP_200_OK)
+
+
 class HealthCheckView(APIView):
     """GET /api/v1/health/"""
 

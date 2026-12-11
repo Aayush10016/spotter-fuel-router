@@ -26,6 +26,25 @@ export async function optimizeRoute(payload, { signal } = {}) {
   return data;
 }
 
+export async function fetchRecentRoutes() {
+  const response = await fetch("/api/v1/routes/", {
+    headers: { Accept: "application/json" },
+  });
+  if (!response.ok) return [];
+  const data = await response.json().catch(() => ({}));
+  return Array.isArray(data.routes) ? data.routes : [];
+}
+
+export async function fetchSavedRoute(routeId) {
+  const response = await fetch(`/api/v1/routes/${routeId}/`, {
+    headers: { Accept: "application/json" },
+  });
+  if (!response.ok) {
+    throw new Error(`Could not load route ${routeId} (${response.status})`);
+  }
+  return response.json();
+}
+
 export function buildCurlCommand(requestBody) {
   const origin = window.location.origin;
   const serialized = JSON.stringify(requestBody);
