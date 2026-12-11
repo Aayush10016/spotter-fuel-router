@@ -1,0 +1,234 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spotter Freight Dispatch Atlas — Optimal Highway Fuel Routing</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+    rel="stylesheet"
+  />
+  <link
+    href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="{% static 'routing/css/dispatch.css' %}" />
+</head>
+<body>
+  <div class="atlas-shell">
+    <!-- Left Docked Dispatch Sidebar (32% desktop) -->
+    <aside class="dispatch-sidebar" id="dispatch-sidebar">
+      <header class="dispatch-header">
+        <div class="brand-row">
+          <span class="interstate-shield" aria-hidden="true">US</span>
+          <div>
+            <h1 class="brand-title">Freight Dispatch Atlas</h1>
+            <p class="brand-subtitle">Exact O(N) Highway Fuel Optimization · {{ station_count|default:"0" }} US Stations</p>
+          </div>
+        </div>
+      </header>
+
+      <!-- Route Planner Form -->
+      <section class="panel-card planner-card">
+        <form id="route-form" novalidate>
+          <div class="field-group">
+            <label class="field-label" for="input-start">Origin (City/State, ZIP, Address, or Lat/Lon)</label>
+            <input
+              id="input-start"
+              name="start"
+              type="text"
+              class="text-input"
+              placeholder="e.g. Los Angeles, CA"
+              value="Los Angeles, CA"
+              required
+            />
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="input-finish">Destination</label>
+            <input
+              id="input-finish"
+              name="finish"
+              type="text"
+              class="text-input"
+              placeholder="e.g. New York, NY"
+              value="New York, NY"
+              required
+            />
+          </div>
+
+          <details class="tank-params">
+            <summary class="tank-params-toggle">Vehicle &amp; Tank Parameters (500 mi max · 10 MPG)</summary>
+            <div class="tank-params-grid">
+              <div class="field-group">
+                <label class="field-label" for="input-initial-fuel">Initial Fuel (gal)</label>
+                <input
+                  id="input-initial-fuel"
+                  name="initial_fuel_gallons"
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  max="50"
+                  value="50.0"
+                  class="text-input mono-input"
+                />
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="input-reserve-miles">Reserve Buffer (mi)</label>
+                <input
+                  id="input-reserve-miles"
+                  name="reserve_miles"
+                  type="number"
+                  step="5"
+                  min="0"
+                  max="495"
+                  value="0.0"
+                  class="text-input mono-input"
+                />
+              </div>
+            </div>
+          </details>
+
+          <div class="preset-row" aria-label="US Highway Corridor Presets">
+            <button
+              type="button"
+              class="preset-chip"
+              data-start="Los Angeles, CA"
+              data-finish="New York, NY"
+            >
+              LA → NYC
+            </button>
+            <button
+              type="button"
+              class="preset-chip"
+              data-start="Seattle, WA"
+              data-finish="Miami, FL"
+            >
+              Seattle → Miami
+            </button>
+            <button
+              type="button"
+              class="preset-chip"
+              data-start="Chicago, IL"
+              data-finish="Dallas, TX"
+            >
+              Chicago → Dallas
+            </button>
+          </div>
+
+          <button type="submit" id="btn-optimize" class="btn-primary">
+            <span class="btn-label">Compute Optimal Fuel Plan</span>
+          </button>
+        </form>
+
+        <div id="error-banner" class="error-banner" role="alert" hidden></div>
+      </section>
+
+      <!-- Results Workspace (Hidden until route is computed or loaded) -->
+      <div id="results-container" class="results-container" hidden>
+        <!-- Freight Dispatch Ledger Summary -->
+        <section class="panel-card ledger-card">
+          <div class="ledger-header">
+            <span class="section-eyebrow">Route Dispatch Ledger</span>
+            <span id="ledger-route-tag" class="mono-tag">—</span>
+          </div>
+          <div class="ledger-grid">
+            <div class="ledger-cell">
+              <span class="cell-label">En-Route Fuel Cost</span>
+              <strong id="val-total-cost" class="cell-value accent-green">—</strong>
+            </div>
+            <div class="ledger-cell">
+              <span class="cell-label">Total Distance</span>
+              <strong id="val-distance" class="cell-value">—</strong>
+            </div>
+            <div class="ledger-cell">
+              <span class="cell-label">Purchased / Avg $/gal</span>
+              <strong id="val-gal-avg" class="cell-value">—</strong>
+            </div>
+            <div class="ledger-cell">
+              <span class="cell-label">Est. Savings vs Corridor</span>
+              <strong id="val-savings" class="cell-value accent-amber">—</strong>
+            </div>
+          </div>
+        </section>
+
+        <!-- Fuel Tank Telemetry Sawtooth SVG Chart -->
+        <section class="panel-card chart-card">
+          <div class="ledger-header">
+            <span class="section-eyebrow">Fuel Tank Telemetry (Gallons vs Miles)</span>
+            <span class="mono-tag">50.0 gal cap · 10 MPG</span>
+          </div>
+          <div id="tank-chart-mount" class="tank-chart-mount"></div>
+        </section>
+
+        <!-- Interactive Stop Manifest -->
+        <section class="panel-card manifest-card">
+          <div class="ledger-header">
+            <span class="section-eyebrow">Refueling Manifest</span>
+            <span id="manifest-count" class="mono-tag">0 stops</span>
+          </div>
+          <div id="stop-manifest" class="stop-manifest"></div>
+        </section>
+
+        <!-- Developer Telemetry Strip -->
+        <section class="panel-card telemetry-card">
+          <div class="telemetry-strip">
+            <div class="telemetry-metrics">
+              <span>API Calls: <strong id="tel-api-calls">—</strong></span>
+              <span>Latency: <strong id="tel-latency">—</strong></span>
+              <span>Evaluated: <strong id="tel-stations">—</strong></span>
+            </div>
+            <div class="telemetry-actions">
+              <button type="button" id="btn-copy-curl" class="btn-secondary">Copy cURL</button>
+              <button type="button" id="btn-view-json" class="btn-secondary">JSON</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Empty State -->
+      <section id="empty-state" class="panel-card empty-state">
+        <p class="empty-title">Select a US Corridor or Enter Origin &amp; Destination</p>
+        <p class="empty-copy">
+          Computes the exact minimum-cost refueling plan along a 500-mile max-range highway corridor
+          with strictly 1 routing API call.
+        </p>
+      </section>
+    </aside>
+
+    <!-- Right MapLibre Cartographic Canvas (68% desktop) -->
+    <main class="map-stage">
+      <div id="map-canvas" class="map-canvas"></div>
+      <div class="map-legend" aria-label="Map Legend">
+        <span class="legend-item"><i class="swatch swatch-origin"></i>Origin</span>
+        <span class="legend-item"><i class="swatch swatch-stop"></i>Fuel Stop</span>
+        <span class="legend-item"><i class="swatch swatch-dest"></i>Destination</span>
+        <span class="legend-item"><i class="swatch swatch-route"></i>Highway Corridor</span>
+      </div>
+    </main>
+  </div>
+
+  <!-- JSON Preview Modal -->
+  <div id="json-modal" class="modal-backdrop" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-header">
+        <h2 id="modal-title">API Response Payload</h2>
+        <div class="modal-header-actions">
+          <button type="button" id="btn-copy-json" class="btn-secondary">Copy JSON</button>
+          <button type="button" id="btn-close-modal" class="btn-secondary">Close</button>
+        </div>
+      </div>
+      <pre id="json-preview" class="json-preview"></pre>
+    </div>
+  </div>
+
+  {{ initial_route|json_script:"initial-route-data" }}
+
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script type="module" src="{% static 'routing/js/app.js' %}"></script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+/**
+ * API client helpers for the Spotter Highway Fuel Router.
+ */
+export async function optimizeRoute(payload) {
+  const response = await fetch("/api/v1/routes/optimize/", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail =
+      data.error ||
+      (data.start && data.start[0]) ||
+      (data.finish && data.finish[0]) ||
+      (data.reserve_miles && data.reserve_miles[0]) ||
+      (data.initial_fuel_gallons && data.initial_fuel_gallons[0]) ||
+      `Request failed (${response.status})`;
+    throw new Error(detail);
+  }
+  return data;
+}
+
+export function buildCurlCommand(requestBody) {
+  const origin = window.location.origin;
+  const serialized = JSON.stringify(requestBody);
+  return `curl -X POST "${origin}/api/v1/routes/optimize/" -H "Content-Type: application/json" -d '${serialized}'`;
+}

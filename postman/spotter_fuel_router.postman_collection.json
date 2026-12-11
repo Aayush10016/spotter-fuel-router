@@ -1,0 +1,327 @@
+{
+  "info": {
+    "_postman_id": "6c2e2c8e-9b48-4b75-9a21-51a60c954301",
+    "name": "Spotter US Highway Fuel Router API",
+    "description": "Production assessment collection for optimal US highway fuel-routing with O(N) monotonic-deque optimization and interactive Postman MapLibre Visualizer.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://127.0.0.1:8000",
+      "type": "string"
+    },
+    {
+      "key": "route_id",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Health Check",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/health/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "health",
+            ""
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Health check returns 200 OK', function () {",
+              "    pm.response.to.have.status(200);",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.status).to.eql('ok');",
+              "    pm.expect(body.stations_in_db).to.be.above(6000);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Optimize Route — Coast-to-Coast (LA → NYC) [Visualizer]",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"Los Angeles, CA\",\n  \"finish\": \"New York, NY\",\n  \"initial_fuel_gallons\": 50.0,\n  \"reserve_miles\": 0.0\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/routes/optimize/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "routes",
+            "optimize",
+            ""
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status 200 and valid route payload', function () {",
+              "    pm.response.to.have.status(200);",
+              "    const data = pm.response.json();",
+              "    pm.expect(data).to.have.property('route_id');",
+              "    pm.collectionVariables.set('route_id', data.route_id);",
+              "    pm.expect(data.meta.external_api_calls).to.be.at.most(1);",
+              "    pm.expect(data.route_geojson.type).to.eql('FeatureCollection');",
+              "    const sumStops = data.fuel_stops.reduce((acc, s) => acc + Math.round(s.cost_usd * 100), 0);",
+              "    pm.expect(sumStops).to.eql(Math.round(data.fuel_summary.total_fuel_cost_usd * 100));",
+              "});",
+              "",
+              "const template = `",
+              "<!DOCTYPE html>",
+              "<html>",
+              "<head>",
+              "  <meta charset='utf-8' />",
+              "  <link href='https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css' rel='stylesheet' />",
+              "  <script src='https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js'></script>",
+              "  <style>",
+              "    body { margin: 0; font-family: 'IBM Plex Sans', sans-serif; background: #F5F2EB; color: #161A1D; }",
+              "    .bar { display: flex; gap: 16px; padding: 10px 14px; background: #FDFBF7; border-bottom: 1px solid #DCD6C8; font-size: 12px; }",
+              "    .bar strong { color: #1B5E3F; }",
+              "    #map { width: 100%; height: 420px; }",
+              "  </style>",
+              "</head>",
+              "<body>",
+              "  <div class='bar'>",
+              "    <span><strong>{{start.resolved_name}}</strong> → <strong>{{finish.resolved_name}}</strong></span>",
+              "    <span>Distance: <strong>{{route.total_distance_miles}} mi</strong></span>",
+              "    <span>Fuel Cost: <strong>${{fuel_summary.total_fuel_cost_usd}}</strong></span>",
+              "    <span>Stops: <strong>{{fuel_stops.length}}</strong></span>",
+              "    <span>External Calls: <strong>{{meta.external_api_calls}}</strong></span>",
+              "  </div>",
+              "  <div id='map'></div>",
+              "  <script>",
+              "    pm.getData(function (err, payload) {",
+              "      const map = new maplibregl.Map({",
+              "        container: 'map',",
+              "        style: 'https://tiles.openfreemap.org/styles/positron',",
+              "        center: [-98.5, 39.8],",
+              "        zoom: 3.4",
+              "      });",
+              "      map.on('load', function () {",
+              "        const line = payload.route_geojson.features.find(f => f.geometry.type === 'LineString');",
+              "        map.addSource('route', { type: 'geojson', data: line });",
+              "        map.addLayer({ id: 'route-line', type: 'line', source: 'route', paint: { 'line-color': '#1B5E3F', 'line-width': 4 } });",
+              "        payload.fuel_stops.forEach(function (stop) {",
+              "          const el = document.createElement('div');",
+              "          el.style.cssText = 'background:#C96A1B;color:#FDFBF7;font:700 11px monospace;padding:2px 6px;border-radius:4px;border:2px solid #FDFBF7;';",
+              "          el.textContent = '#' + stop.stop_number;",
+              "          new maplibregl.Marker({ element: el })",
+              "            .setLngLat([stop.lon, stop.lat])",
+              "            .setPopup(new maplibregl.Popup().setHTML('<b>' + stop.station_name + '</b><br/>$' + stop.retail_price_per_gallon.toFixed(3) + '/gal · ' + stop.gallons_purchased.toFixed(1) + ' gal ($' + stop.cost_usd.toFixed(2) + ')'))",
+              "            .addTo(map);",
+              "        });",
+              "        const b = payload.route.bounding_box;",
+              "        map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 40 });",
+              "      });",
+              "    });",
+              "  </script>",
+              "</body>",
+              "</html>",
+              "`;",
+              "pm.visualizer.set(template, pm.response.json());"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Optimize Route — Mid-Range (Chicago, IL → Dallas, TX)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"Chicago, IL\",\n  \"finish\": \"Dallas, TX\",\n  \"initial_fuel_gallons\": 50.0,\n  \"reserve_miles\": 25.0\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/routes/optimize/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "routes",
+            "optimize",
+            ""
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Mid-range route returns 200 OK', function () {",
+              "    pm.response.to.have.status(200);",
+              "    const data = pm.response.json();",
+              "    pm.expect(data.fuel_stops.length).to.be.above(0);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Optimize Route — Short <500 mi No-Stop Trip (Austin, TX → Dallas, TX)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"Austin, TX\",\n  \"finish\": \"Dallas, TX\",\n  \"initial_fuel_gallons\": 50.0\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/routes/optimize/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "routes",
+            "optimize",
+            ""
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Short trip requires zero en-route stops', function () {",
+              "    pm.response.to.have.status(200);",
+              "    const data = pm.response.json();",
+              "    pm.expect(data.fuel_stops).to.have.lengthOf(0);",
+              "    pm.expect(data.fuel_summary.total_fuel_cost_usd).to.eql(0);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Get Saved Route by UUID",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/v1/routes/{{route_id}}/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "routes",
+            "{{route_id}}",
+            ""
+          ]
+        }
+      }
+    },
+    {
+      "name": "6. Invalid Non-US Location Validation (400 Bad Request)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"Detroit, MI\",\n  \"finish\": \"Toronto, ON\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/routes/optimize/",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "routes",
+            "optimize",
+            ""
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Non-US destination rejected with 400 Bad Request', function () {",
+              "    pm.response.to.have.status(400);",
+              "    const data = pm.response.json();",
+              "    pm.expect(data.code).to.eql('route_not_in_usa');",
+              "});"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
