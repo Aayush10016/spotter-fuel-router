@@ -1,7 +1,20 @@
 /**
- * Crisp inline SVG Fuel Tank Telemetry sawtooth chart (Gallons 0-50 vs Trip Miles).
+ * Interactive Fuel Tank Telemetry sawtooth SVG chart (Gallons 0-50 vs Trip Miles).
+ * Uses greedy horizontal bounding-box placement so stop labels never collide.
  */
-export function renderTankChart(mountEl, routeData) {
+import { escapeHtml, formatPrice } from "./utils.js";
+
+const DEFAULT_READOUT = "Click or hover any stop node to inspect tank & price telemetry.";
+
+function formatStopReadout(stop) {
+  return `#${stop.stop_number} · ${stop.station_name} (${stop.city}, ${stop.state}) · ${formatPrice(stop.retail_price_per_gallon)} · +${stop.gallons_purchased.toFixed(1)} gal · Tank ${stop.tank_before_gallons.toFixed(1)}→${stop.tank_after_gallons.toFixed(1)} gal · Mi ${stop.milepost.toFixed(1)}`;
+}
+
+export function renderTankChart(
+  mountEl,
+  routeData,
+  { readoutEl = null, onSelectStop = null, activeStopNumber = null } = {}
+) {
   if (!mountEl || !routeData) return;
 
   const totalMiles = Math.max(1, routeData.route.total_distance_miles);
@@ -11,23 +24,21 @@ export function renderTankChart(mountEl, routeData) {
   const endingGal = routeData.fuel_summary.ending_fuel_gallons;
   const stops = routeData.fuel_stops || [];
 
-  const points = [{ mile: 0, gal: initialGal, label: null }];
-  for (const stop of stops) {
-    points.push({ mile: stop.milepost, gal: stop.tank_before_gallons, label: null });
-    points.push({
-      mile: stop.milepost,
-      gal: stop.tank_after_gallons,
-      label: `#${stop.stop_number}`,
-      price: stop.retail_price_per_gallon,
-    });
-  }
-  points.push({ mile: totalMiles, gal: endingGal, label: null });
+  const minBefore = stops.length > 0 ? Math.min(...stops.map((s) => s.tank_before_gallons)) : endingGal;
+  const reserveGal = Math.max(0, Math.min(maxCap, Number((routeData.reserve_miles || 0) / mpg)));
 
-  const W = 380;
-  const H = 152;
-  const padL = 34;
+  const points = [{ mile: 0, gal: initialGal }];
+  for (const stop of stops) {
+    points.push({ mile: stop.milepost, gal: stop.tank_before_gallons });
+    points.push({ mile: stop.milepost, gal: stop.tank_after_gallons });
+  }
+  points.push({ mile: totalMiles, gal: endingGal });
+
+  const W = 400;
+  const H = 160;
+  const padL = 32;
   const padR = 14;
-  const padT = 18;
+  const padT = 22;
   const padB = 26;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
@@ -38,28 +49,85 @@ export function renderTankChart(mountEl, routeData) {
   const polyPoints = points.map((p) => `${xOf(p.mile).toFixed(1)},${yOf(p.gal).toFixed(1)}`).join(" ");
   const areaPoints = `${xOf(0).toFixed(1)},${yOf(0).toFixed(1)} ${polyPoints} ${xOf(totalMiles).toFixed(1)},${yOf(0).toFixed(1)}`;
 
-  const gridLines = [0, 25, 50].map((g) => {
-    const y = yOf(g).toFixed(1);
-    return `
-      <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#DCD6C8" stroke-width="1" stroke-dasharray="${g === 0 ? "" : "3,3"}" />
-      <text x="${padL - 5}" y="${Number(y) + 3}" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="9.5" fill="#596168">${g}</text>
-    `;
-  }).join("");
-
-  const xTicks = [0, Math.round(totalMiles / 2), Math.round(totalMiles)].map((m) => {
-    const x = xOf(m).toFixed(1);
-    const anchor = m === 0 ? "start" : m === Math.round(totalMiles) ? "end" : "middle";
-    return `<text x="${x}" y="${H - 6}" text-anchor="${anchor}" font-family="IBM Plex Mono, monospace" font-size="9.5" fill="#596168">${m} mi</text>`;
-  }).join("");
-
-  const spikes = points
-    .filter((p) => p.label)
-    .map((p) => {
-      const cx = xOf(p.mile).toFixed(1);
-      const cy = yOf(p.gal).toFixed(1);
+  const gridLines = [0, 25, 50]
+    .map((g) => {
+      const y = yOf(g).toFixed(1);
       return `
-        <circle cx="${cx}" cy="${cy}" r="3.5" fill="#C96A1B" stroke="#FDFBF7" stroke-width="1.2" />
-        <text x="${cx}" y="${Math.max(10, Number(cy) - 6)}" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="9" font-weight="600" fill="#C96A1B">${p.label}</text>
+        <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#DCD6C8" stroke-width="1" stroke-dasharray="${g === 0 ? "" : "3,3"}" />
+        <text x="${padL - 5}" y="${Number(y) + 3}" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="9" fill="#596168">${g}</text>
+      `;
+    })
+    .join("");
+
+  const reserveLine =
+    reserveGal > 0.5 && minBefore >= 0
+      ? `<line x1="${padL}" y1="${yOf(reserveGal).toFixed(1)}" x2="${W - padR}" y2="${yOf(reserveGal).toFixed(1)}" stroke="#B43B2E" stroke-width="1" stroke-dasharray="4,3" opacity="0.7" />`
+      : "";
+
+  const xTicks = [0, Math.round(totalMiles / 2), Math.round(totalMiles)]
+    .map((m) => {
+      const x = xOf(m).toFixed(1);
+      const anchor = m === 0 ? "start" : m === Math.round(totalMiles) ? "end" : "middle";
+      return `<text x="${x}" y="${H - 6}" text-anchor="${anchor}" font-family="IBM Plex Mono, monospace" font-size="9" fill="#596168">${m.toLocaleString()} mi</text>`;
+    })
+    .join("");
+
+  // Collision-aware #N labels with two vertical lanes above peaks so adjacent clusters never overlap.
+  const placedBoxes = [];
+  const laneOffsets = [10, 19];
+  const minX = padL + 10;
+  const maxX = W - padR - 10;
+
+  const stopNodes = stops
+    .map((stop) => {
+      const cx = xOf(stop.milepost);
+      const cy = yOf(stop.tank_after_gallons);
+      const label = `#${stop.stop_number}`;
+      const labelWidth = label.length * 6.2 + 6;
+      const clampedX = Math.max(minX, Math.min(maxX, cx));
+
+      let chosenY = null;
+      for (const offset of laneOffsets) {
+        const candidateY = Math.max(10, cy - offset);
+        const box = {
+          left: clampedX - labelWidth * 0.5,
+          right: clampedX + labelWidth * 0.5,
+          top: candidateY - 9,
+          bottom: candidateY + 2,
+        };
+        const overlaps = placedBoxes.some(
+          (other) =>
+            !(
+              box.right < other.left ||
+              box.left > other.right ||
+              box.bottom < other.top ||
+              box.top > other.bottom
+            )
+        );
+        if (!overlaps) {
+          placedBoxes.push(box);
+          chosenY = candidateY;
+          break;
+        }
+      }
+
+      const isActive = activeStopNumber === stop.stop_number;
+      const leaderLine =
+        chosenY !== null && cy - chosenY > 13
+          ? `<line x1="${cx.toFixed(1)}" y1="${(cy - 4).toFixed(1)}" x2="${clampedX.toFixed(1)}" y2="${(chosenY + 2).toFixed(1)}" stroke="#C96A1B" stroke-width="0.8" opacity="0.65" />`
+          : "";
+      const labelMarkup =
+        chosenY !== null
+          ? `<text x="${clampedX.toFixed(1)}" y="${chosenY.toFixed(1)}" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="8.5" font-weight="600" fill="#C96A1B">${label}</text>`
+          : "";
+
+      return `
+        <g class="chart-stop-node${isActive ? " is-active" : ""}" data-stop="${stop.stop_number}" tabindex="0" role="button" aria-label="Stop #${stop.stop_number} ${escapeHtml(stop.station_name)}">
+          ${leaderLine}
+          ${labelMarkup}
+          <circle class="stop-dot" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${isActive ? 5.2 : 3.6}" fill="#C96A1B" stroke="#FDFBF7" stroke-width="1.3" />
+          <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="5.5" fill="transparent" />
+        </g>
       `;
     })
     .join("");
@@ -67,10 +135,62 @@ export function renderTankChart(mountEl, routeData) {
   mountEl.innerHTML = `
     <svg class="tank-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Fuel tank level across route miles">
       ${gridLines}
+      ${reserveLine}
       <polygon points="${areaPoints}" fill="rgba(27, 94, 63, 0.10)" />
       <polyline points="${polyPoints}" fill="none" stroke="#1B5E3F" stroke-width="2" stroke-linejoin="round" />
-      ${spikes}
+      ${stopNodes}
       ${xTicks}
     </svg>
   `;
+
+  if (readoutEl) {
+    readoutEl.textContent = stops.length > 0 ? DEFAULT_READOUT : "Direct trip — no refueling stops needed.";
+    readoutEl.classList.remove("is-highlighted");
+  }
+
+  const stopByNumber = new Map(stops.map((s) => [s.stop_number, s]));
+  mountEl.querySelectorAll(".chart-stop-node").forEach((nodeEl) => {
+    const stopNum = Number(nodeEl.dataset.stop);
+    const stop = stopByNumber.get(stopNum);
+    if (!stop) return;
+
+    const previewReadout = () => {
+      if (readoutEl) {
+        readoutEl.textContent = formatStopReadout(stop);
+        readoutEl.classList.add("is-highlighted");
+      }
+    };
+
+    nodeEl.addEventListener("mouseenter", previewReadout);
+    nodeEl.addEventListener("focus", previewReadout);
+    nodeEl.addEventListener("click", () => {
+      highlightChartStop(mountEl, readoutEl, routeData, stopNum);
+      if (onSelectStop) onSelectStop(stopNum);
+    });
+    nodeEl.addEventListener("keydown", (evt) => {
+      if (evt.key === "Enter" || evt.key === " ") {
+        evt.preventDefault();
+        highlightChartStop(mountEl, readoutEl, routeData, stopNum);
+        if (onSelectStop) onSelectStop(stopNum);
+      }
+    });
+  });
+}
+
+export function highlightChartStop(mountEl, readoutEl, routeData, stopNumber) {
+  if (!mountEl) return;
+  mountEl.querySelectorAll(".chart-stop-node").forEach((el) => {
+    const isMatch = Number(el.dataset.stop) === stopNumber;
+    el.classList.toggle("is-active", isMatch);
+    const dot = el.querySelector(".stop-dot");
+    if (dot) dot.setAttribute("r", isMatch ? "5.2" : "3.6");
+  });
+
+  if (readoutEl && routeData && Array.isArray(routeData.fuel_stops)) {
+    const match = routeData.fuel_stops.find((s) => s.stop_number === stopNumber);
+    if (match) {
+      readoutEl.textContent = formatStopReadout(match);
+      readoutEl.classList.add("is-highlighted");
+    }
+  }
 }

@@ -302,3 +302,44 @@ class TestRoutingAPI:
         resp = self.client.get("/")
         assert resp.status_code == 200, resp.json()
         assert b"Freight Dispatch Atlas" in resp.content
+
+    @responses.activate
+    def test_nominatim_non_us_street_uses_single_http_call(self) -> None:
+        responses.add(
+            responses.GET,
+            re.compile(r"^https://nominatim\.openstreetmap\.org/search.*"),
+            json=[
+                {
+                    "lat": "51.5033966",
+                    "lon": "-0.1277640",
+                    "display_name": "10 Downing Street, London, United Kingdom",
+                    "address": {"country_code": "gb"},
+                }
+            ],
+            status=200,
+        )
+        resp = self.client.post(
+            "/api/v1/routes/optimize/",
+            data={"start": "10 Downing Street, Westminster", "finish": "New York, NY"},
+            format="json",
+        )
+        assert resp.status_code == 400
+        assert resp.json()["code"] == "route_not_in_usa"
+        assert len(responses.calls) == 1
+
+    @responses.activate
+    def test_nominatim_unknown_street_uses_single_http_call(self) -> None:
+        responses.add(
+            responses.GET,
+            re.compile(r"^https://nominatim\.openstreetmap\.org/search.*"),
+            json=[],
+            status=200,
+        )
+        resp = self.client.post(
+            "/api/v1/routes/optimize/",
+            data={"start": "999 Nonexistent Road Nowhere", "finish": "New York, NY"},
+            format="json",
+        )
+        assert resp.status_code == 400
+        assert resp.json()["code"] == "location_not_found"
+        assert len(responses.calls) == 1

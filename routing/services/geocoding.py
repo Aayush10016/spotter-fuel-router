@@ -1,6 +1,7 @@
 """Offline US place/ZIP/coordinate resolver with cached Nominatim fallback."""
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -199,7 +200,8 @@ def _parse_state_token(token: str) -> str | None:
 
 def _nominatim_geocode(query: str) -> ResolvedLocation:
     """Resolve a free-form US street address via Nominatim with persistent cache."""
-    cache_key = f"geocode:nominatim:{query.strip().lower()}"
+    digest = hashlib.sha256(query.strip().lower().encode("utf-8")).hexdigest()[:24]
+    cache_key = f"geocode:nominatim:{digest}"
     cached = cache.get(cache_key)
     if cached is not None:
         if cached.get("error") == "not_usa":
@@ -222,8 +224,8 @@ def _nominatim_geocode(query: str) -> ResolvedLocation:
                 "q": query,
                 "format": "jsonv2",
                 "addressdetails": 1,
-                "limit": 1,
-                "countrycodes": "us",
+                "limit": 5,
+                "viewbox": "-125.0,49.5,-66.5,24.5",
             },
             headers={"User-Agent": settings.NOMINATIM_USER_AGENT},
             timeout=float(settings.REQUEST_TIMEOUT_SECONDS),
@@ -236,36 +238,25 @@ def _nominatim_geocode(query: str) -> ResolvedLocation:
         raise RoutingServiceError(f"Invalid response from geocoder for '{query}': {exc}") from exc
 
     if not results:
-        # Check globally without countrycodes to distinguish non-US vs unknown.
-        try:
-            global_resp = requests.get(
-                "https://nominatim.openstreetmap.org/search",
-                params={"q": query, "format": "jsonv2", "addressdetails": 1, "limit": 1},
-                headers={"User-Agent": settings.NOMINATIM_USER_AGENT},
-                timeout=float(settings.REQUEST_TIMEOUT_SECONDS),
-            )
-            global_resp.raise_for_status()
-            global_hits = global_resp.json()
-        except requests.RequestException:
-            global_hits = []
-
-        if global_hits:
-            cc = str(global_hits[0].get("address", {}).get("country_code", "")).lower()
-            if cc and cc != "us":
-                cache.set(cache_key, {"error": "not_usa"}, timeout=86400)
-                raise RouteNotInUSAError(f"Location '{query}' is outside the United States.")
-
         cache.set(cache_key, {"error": "not_found"}, timeout=3600)
         raise LocationNotFoundError(f"Could not resolve location '{query}'.")
 
-    hit = results[0]
+    hit = None
+    for candidate in results:
+        cand_lat = float(candidate["lat"])
+        cand_lon = float(candidate["lon"])
+        cand_cc = str(candidate.get("address", {}).get("country_code", "")).lower()
+        if cand_cc == "us" and is_us_coordinate(cand_lat, cand_lon):
+            hit = candidate
+            break
+
+    if hit is None:
+        cache.set(cache_key, {"error": "not_usa"}, timeout=86400)
+        raise RouteNotInUSAError(f"Location '{query}' resolves outside the United States.")
+
     lat = float(hit["lat"])
     lon = float(hit["lon"])
     addr = hit.get("address", {})
-    cc = str(addr.get("country_code", "us")).lower()
-    if cc != "us" or not is_us_coordinate(lat, lon):
-        cache.set(cache_key, {"error": "not_usa"}, timeout=86400)
-        raise RouteNotInUSAError(f"Location '{query}' resolves outside the United States.")
 
     state_name = str(addr.get("state", "")).strip()
     state_code = _parse_state_token(state_name) or ""
@@ -374,14 +365,11 @@ def resolve_location(raw_input: str | dict[str, Any]) -> ResolvedLocation:
     if any(
         lower_q.endswith(suffix)
         for suffix in (
-            ", canada", ", ca", ", mexico", ", mx", ", uk", ", united kingdom",
+            ", canada", ", mexico", ", mx", ", uk", ", united kingdom",
             ", france", ", germany", ", india", ", china", ", australia",
         )
     ):
-        # Note: ", ca" could be California ("Los Angeles, CA")! Only reject non-US countries above,
-        # so do NOT reject ", ca" without checking city/state first!
-        if not lower_q.endswith(", ca"):
-            raise RouteNotInUSAError(f"Location '{query}' is outside the United States.")
+        raise RouteNotInUSAError(f"Location '{query}' is outside the United States.")
 
     # 3. "City, ST" or "City, State"
     city_state_match = _CITY_STATE_RE.match(query)
