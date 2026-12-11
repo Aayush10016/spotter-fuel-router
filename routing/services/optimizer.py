@@ -257,7 +257,7 @@ def optimize_fuel_stops(
     pos = 0.0
     stops: list[FuelStopPlan] = []
     total_cost_dec = Decimal("0.00")
-    total_purchased_gal = 0.0
+    total_purchased_dec = Decimal("0.0000")
 
     for idx, station in enumerate(ordered):
         milepost = max(0.0, min(total_distance_miles, station.milepost))
@@ -282,11 +282,11 @@ def optimize_fuel_stops(
         assert fuel <= tank_capacity_gal + 1e-5, (
             f"Tank exceeded capacity ({fuel:.4f} > {tank_capacity_gal:.4f}) at station {station.opis_id}"
         )
-        tank_after = min(tank_capacity_gal, tank_before + buy_gal)
+        tank_after = min(tank_capacity_gal, float(Decimal(str(round(tank_before, 4))) + buy_gal_dec))
 
         stop_cost_dec = _round_cents(buy_gal_dec * station.retail_price)
         total_cost_dec += stop_cost_dec
-        total_purchased_gal += buy_gal
+        total_purchased_dec += buy_gal_dec
 
         stops.append(
             FuelStopPlan(
@@ -315,19 +315,20 @@ def optimize_fuel_stops(
     )
     ending_fuel = max(0.0, round(fuel, 4))
 
-    total_purchased_rounded = round(total_purchased_gal, 4)
-    avg_price = (
-        float((total_cost_dec / Decimal(str(total_purchased_rounded))).quantize(Decimal("0.0001")))
-        if total_purchased_rounded > 0
-        else 0.0
+    total_purchased_dec = total_purchased_dec.quantize(GAL_QUANT, rounding=ROUND_HALF_UP)
+    total_purchased_rounded = float(total_purchased_dec)
+    avg_price_dec = (
+        (total_cost_dec / total_purchased_dec).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        if total_purchased_dec > 0
+        else Decimal("0.0000")
     )
     corridor_avg_float = float(round(corridor_avg_dec, 4))
 
-    unoptimized_en_route = _round_cents(Decimal(str(total_purchased_rounded)) * corridor_avg_dec)
+    unoptimized_en_route = _round_cents(total_purchased_dec * corridor_avg_dec)
     savings_dec = max(Decimal("0.00"), unoptimized_en_route - total_cost_dec)
     full_trip_dec = _round_cents(
-        Decimal(str(total_gallons_consumed))
-        * (Decimal(str(avg_price)) if avg_price > 0 else corridor_avg_dec)
+        Decimal(str(round(total_gallons_consumed, 4)))
+        * (avg_price_dec if avg_price_dec > 0 else corridor_avg_dec)
     )
 
     return OptimizationResult(
@@ -337,7 +338,7 @@ def optimize_fuel_stops(
         gallons_purchased_en_route=total_purchased_rounded,
         initial_fuel_gallons=round(initial_fuel_gallons, 4),
         ending_fuel_gallons=ending_fuel,
-        average_price_per_gallon=avg_price,
+        average_price_per_gallon=float(avg_price_dec),
         corridor_average_price_per_gallon=corridor_avg_float,
         estimated_savings_usd=float(savings_dec),
         estimated_full_trip_fuel_cost_usd=float(full_trip_dec),

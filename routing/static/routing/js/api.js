@@ -1,7 +1,7 @@
 /**
  * API client helpers for the Spotter Highway Fuel Router.
  */
-export async function optimizeRoute(payload) {
+export async function optimizeRoute(payload, { signal } = {}) {
   const response = await fetch("/api/v1/routes/optimize/", {
     method: "POST",
     headers: {
@@ -9,6 +9,7 @@ export async function optimizeRoute(payload) {
       Accept: "application/json",
     },
     body: JSON.stringify(payload),
+    signal,
   });
 
   const data = await response.json().catch(() => ({}));

@@ -35,30 +35,43 @@
       <!-- Route Planner Form -->
       <section class="panel-card planner-card">
         <form id="route-form" novalidate>
-          <div class="field-group">
-            <label class="field-label" for="input-start">Origin (City/State, ZIP, Address, or Lat/Lon)</label>
-            <input
-              id="input-start"
-              name="start"
-              type="text"
-              class="text-input"
-              placeholder="e.g. Los Angeles, CA"
-              value="Los Angeles, CA"
-              required
-            />
-          </div>
+          <div class="route-endpoints-wrap">
+            <div class="route-endpoints-inputs">
+              <div class="field-group">
+                <label class="field-label" for="input-start">Origin (City/State, ZIP, Address, or Lat/Lon)</label>
+                <input
+                  id="input-start"
+                  name="start"
+                  type="text"
+                  class="text-input"
+                  placeholder="e.g. Los Angeles, CA"
+                  value="Los Angeles, CA"
+                  required
+                />
+              </div>
 
-          <div class="field-group">
-            <label class="field-label" for="input-finish">Destination</label>
-            <input
-              id="input-finish"
-              name="finish"
-              type="text"
-              class="text-input"
-              placeholder="e.g. New York, NY"
-              value="New York, NY"
-              required
-            />
+              <div class="field-group field-group-last">
+                <label class="field-label" for="input-finish">Destination</label>
+                <input
+                  id="input-finish"
+                  name="finish"
+                  type="text"
+                  class="text-input"
+                  placeholder="e.g. New York, NY"
+                  value="New York, NY"
+                  required
+                />
+              </div>
+            </div>
+            <button
+              type="button"
+              id="btn-swap-locations"
+              class="btn-swap"
+              title="Swap origin and destination"
+              aria-label="Swap origin and destination"
+            >
+              ⇅
+            </button>
           </div>
 
           <details class="tank-params">
@@ -125,7 +138,10 @@
           </button>
         </form>
 
-        <div id="error-banner" class="error-banner" role="alert" hidden></div>
+        <div id="error-banner" class="error-banner" role="alert" hidden>
+          <span id="error-banner-text" class="error-banner-text"></span>
+          <button type="button" id="btn-dismiss-error" class="error-dismiss" aria-label="Dismiss error">×</button>
+        </div>
       </section>
 
       <!-- Results Workspace (Hidden until route is computed or loaded) -->
@@ -159,10 +175,13 @@
         <!-- Fuel Tank Telemetry Sawtooth SVG Chart -->
         <section class="panel-card chart-card">
           <div class="ledger-header">
-            <span class="section-eyebrow">Fuel Tank Telemetry (Gallons vs Miles)</span>
+            <span class="section-eyebrow">Fuel Tank Telemetry</span>
             <span class="mono-tag">50.0 gal cap · 10 MPG</span>
           </div>
           <div id="tank-chart-mount" class="tank-chart-mount"></div>
+          <div id="tank-chart-readout" class="tank-chart-readout">
+            Click or hover any stop node to inspect tank &amp; price telemetry.
+          </div>
         </section>
 
         <!-- Interactive Stop Manifest -->
@@ -183,6 +202,7 @@
               <span>Evaluated: <strong id="tel-stations">—</strong></span>
             </div>
             <div class="telemetry-actions">
+              <button type="button" id="btn-copy-share" class="btn-secondary">Share URL</button>
               <button type="button" id="btn-copy-curl" class="btn-secondary">Copy cURL</button>
               <button type="button" id="btn-view-json" class="btn-secondary">JSON</button>
             </div>
