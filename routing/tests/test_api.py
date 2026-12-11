@@ -230,6 +230,11 @@ class TestRoutingAPI:
         assert map_resp.status_code == 200
         assert b"Freight Dispatch Atlas" in map_resp.content
 
+        list_resp = self.client.get("/api/v1/routes/")
+        assert list_resp.status_code == 200
+        routes = list_resp.json()["routes"]
+        assert any(r["route_id"] == route_id for r in routes)
+
     def test_non_us_destination_returns_400(self) -> None:
         resp = self.client.post(
             "/api/v1/routes/optimize/",
