@@ -127,4 +127,4 @@ Run the test suite:
 ```bash
 pytest
 ```
-(17/17 tests passing, including LP oracle verification, CSV cleaning & idempotency, 3D ECEF spatial widening, and mocked API integration tests.)
+
