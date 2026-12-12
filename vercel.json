@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "fuel-router": {
+      "root": ".",
+      "framework": "django",
+      "entrypoint": "config.wsgi:application",
+      "buildCommand": "python manage.py migrate --noinput && python manage.py load_fuel_stations",
+      "functions": {"config/wsgi.py": {"maxDuration": 300}}
+    }
+  },
+  "rewrites": [{"source":"/(.*)","destination":{"service":"fuel-router"}}]
+}
