@@ -159,7 +159,7 @@ export class DispatchMap {
     const originPopup = new maplibregl.Popup({ offset: 16 }).setHTML(`
       <div class="popup-title">Origin: ${escapeHtml(routeData.start.resolved_name)}</div>
       <div class="popup-mono">
-        <div class="popup-row">Initial fuel: ${routeData.fuel_summary.initial_fuel_gallons.toFixed(1)} gal</div>
+        ${routeData.fuel_summary.status === "unavailable" ? "" : `<div class="popup-row">Initial fuel: ${routeData.fuel_summary.initial_fuel_gallons.toFixed(1)} gal</div>`}
       </div>
     `);
     const originMarker = new maplibregl.Marker({ element: originEl })
@@ -176,7 +176,7 @@ export class DispatchMap {
       <div class="popup-title">Destination: ${escapeHtml(routeData.finish.resolved_name)}</div>
       <div class="popup-mono">
         <div class="popup-row">Distance: ${routeData.route.total_distance_miles.toFixed(1)} mi</div>
-        <div class="popup-row">Ending fuel: ${routeData.fuel_summary.ending_fuel_gallons.toFixed(2)} gal</div>
+        ${routeData.fuel_summary.status === "unavailable" ? "" : `<div class="popup-row">Ending fuel: ${routeData.fuel_summary.ending_fuel_gallons.toFixed(2)} gal</div>`}
       </div>
     `);
     const destMarker = new maplibregl.Marker({ element: destEl })

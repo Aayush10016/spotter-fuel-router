@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Sequence
 import logging
 import time
 import uuid
@@ -13,8 +14,13 @@ from typing import Any, Callable
 from django.core.cache import cache
 
 from routing.models import PlannedRoute
-from routing.services.geocoding import ResolvedLocation, is_us_coordinate, resolve_location
-from routing.services.optimizer import OptimizationResult, optimize_fuel_stops
+from routing.services.geocoding import (
+    ResolvedLocation,
+    is_us_coordinate,
+    resolve_location,
+    resolve_worldwide_location,
+)
+from routing.services.optimizer import FuelStopPlan, optimize_fuel_stops
 from routing.services.providers import (
     RouteGeometry,
     RouteNotInUSAError,
@@ -66,7 +72,7 @@ def _build_geojson(
     start: ResolvedLocation,
     finish: ResolvedLocation,
     route_geom: RouteGeometry,
-    optimization: OptimizationResult,
+    fuel_stops: Sequence[FuelStopPlan],
 ) -> dict[str, Any]:
     features: list[dict[str, Any]] = [
         {
@@ -109,7 +115,7 @@ def _build_geojson(
         },
     ]
 
-    for stop in optimization.fuel_stops:
+    for stop in fuel_stops:
         features.append(
             {
                 "type": "Feature",
@@ -178,15 +184,17 @@ def plan_optimal_route(
         payload = json.loads(json.dumps(cached_payload))
         route_uuid = uuid.UUID(payload["route_id"])
         if not PlannedRoute.objects.filter(id=route_uuid).exists():
-            PlannedRoute.objects.create(
+            PlannedRoute.objects.get_or_create(
                 id=route_uuid,
-                start_query=start_loc.resolved_name,
-                finish_query=finish_loc.resolved_name,
-                provider=active_provider.name,
-                total_distance_miles=payload["route"]["total_distance_miles"],
-                total_fuel_cost_usd=Decimal(str(payload["fuel_summary"]["total_fuel_cost_usd"])),
-                stops_count=len(payload["fuel_stops"]),
-                payload=payload,
+                defaults={
+                    "start_query": start_loc.resolved_name,
+                    "finish_query": finish_loc.resolved_name,
+                    "provider": active_provider.name,
+                    "total_distance_miles": payload["route"]["total_distance_miles"],
+                    "total_fuel_cost_usd": Decimal(str(payload["fuel_summary"]["total_fuel_cost_usd"])),
+                    "stops_count": len(payload["fuel_stops"]),
+                    "payload": payload,
+                },
             )
         if build_map_url is not None:
             payload["map_url"] = build_map_url(route_uuid)
@@ -283,7 +291,7 @@ def plan_optimal_route(
             "vehicle_mpg": int(optimization.vehicle_mpg),
             "max_range_miles": int(optimization.max_range_miles),
         },
-        "route_geojson": _build_geojson(start_loc, finish_loc, route_geom, optimization),
+        "route_geojson": _build_geojson(start_loc, finish_loc, route_geom, optimization.fuel_stops),
         "meta": {
             "external_api_calls": external_api_calls,
             "provider": route_geom.provider,
@@ -307,3 +315,47 @@ def plan_optimal_route(
     cache.set(full_cache_key, payload, timeout=ROUTE_CACHE_TTL_SECONDS)
 
     return payload
+
+
+def plan_worldwide_route(
+    start_input: str | dict[str, Any], finish_input: str | dict[str, Any]
+) -> dict[str, Any]:
+    """Return driving geometry and fuel consumption using the assessment MPG."""
+    started = time.perf_counter()
+    start = resolve_worldwide_location(start_input)
+    finish = resolve_worldwide_location(finish_input)
+    provider = get_routing_provider()
+    key = _geometry_cache_key(f"world:{provider.name}", start, finish)
+    geometry = cache.get(key)
+    cache_hit = geometry is not None
+    if geometry is None:
+        geometry = provider.fetch_route(start.lat, start.lon, finish.lat, finish.lon)
+        cache.set(key, geometry, timeout=ROUTE_CACHE_TTL_SECONDS)
+
+    return {
+        "start": asdict(start),
+        "finish": asdict(finish),
+        "route": {
+            "total_distance_miles": round(geometry.total_distance_miles, 2),
+            "estimated_duration_hours": round(geometry.estimated_duration_hours, 2),
+            "encoded_polyline": geometry.encoded_polyline,
+            "bounding_box": list(geometry.bounding_box),
+        },
+        "fuel_stops": [],
+        "fuel_summary": {
+            "status": "unavailable",
+            "reason": "Fuel pricing and stops are available in U.S. fuel plan mode.",
+            "total_fuel_cost_usd": None,
+            "total_gallons_consumed": round(geometry.total_distance_miles / DEFAULT_MPG, 2),
+            "vehicle_mpg": DEFAULT_MPG,
+            "max_range_miles": DEFAULT_MAX_RANGE_MILES,
+        },
+        "route_geojson": _build_geojson(start, finish, geometry, []),
+        "meta": {
+            "provider": geometry.provider,
+            "external_api_calls": int(start.external_api_called) + int(finish.external_api_called) + int(not cache_hit),
+            "cache_hit": cache_hit,
+            "total_ms": round((time.perf_counter() - started) * 1000, 2),
+            "stations_evaluated": 0,
+        },
+    }

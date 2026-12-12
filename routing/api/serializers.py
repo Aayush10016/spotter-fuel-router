@@ -1,6 +1,7 @@
 """DRF serializers for strict request validation."""
 from __future__ import annotations
 
+from math import isfinite
 from typing import Any
 
 from rest_framework import serializers
@@ -48,6 +49,7 @@ class OptimizeRouteRequestSerializer(serializers.Serializer):
 
     start = LocationInputField(required=True)
     finish = LocationInputField(required=True)
+    route_only = serializers.BooleanField(required=False, default=False)
     initial_fuel_gallons = serializers.FloatField(
         required=False,
         default=50.0,
@@ -62,9 +64,7 @@ class OptimizeRouteRequestSerializer(serializers.Serializer):
     )
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
-        reserve_gal = attrs["reserve_miles"] / 10.0
-        if reserve_gal >= 50.0:
-            raise serializers.ValidationError(
-                {"reserve_miles": "reserve_miles must be strictly less than 500.0 miles."}
-            )
+        for field in ("initial_fuel_gallons", "reserve_miles"):
+            if not isfinite(attrs[field]):
+                raise serializers.ValidationError({field: "Enter a finite number."})
         return attrs

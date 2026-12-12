@@ -3,6 +3,7 @@ import { highlightChartStop, renderTankChart } from "./chart.js";
 import { DispatchMap } from "./map.js";
 import { copyText, escapeHtml, formatDetour, formatPrice } from "./utils.js";
 
+const routeOnlyInput = document.getElementById("input-route-only");
 const form = document.getElementById("route-form");
 const startInput = document.getElementById("input-start");
 const finishInput = document.getElementById("input-finish");
@@ -97,7 +98,7 @@ btnThemeToggle.addEventListener("click", () => {
   }
   syncThemeUI(next);
   dispatchMap.setTheme(next);
-  if (lastPayload) {
+  if (lastPayload && lastPayload.fuel_summary.status !== "unavailable") {
     renderTankChart(chartMount, lastPayload, {
       readoutEl: chartReadout,
       onSelectStop: (stopNumber) => selectStopUI(stopNumber, { scrollCard: true, focusMap: true }),
@@ -188,6 +189,16 @@ function renderResults(data, reserveMiles = 0) {
   resultsContainer.classList.remove("is-stale");
 
   const s = data.fuel_summary;
+  btnCopyShare.hidden = !data.map_url;
+  if (s.status === "unavailable") {
+    resultsContainer.hidden = true;
+    mapHud.hidden = false;
+    btnFitRoute.hidden = false;
+    mapHudRoute.textContent = `${data.start.resolved_name} → ${data.finish.resolved_name}`;
+    mapHudMeta.textContent = `${data.route.total_distance_miles.toLocaleString()} mi · ${s.total_gallons_consumed.toLocaleString()} gal estimated · Fuel pricing unavailable`;
+    dispatchMap.renderRoute(data);
+    return;
+  }
   const stops = data.fuel_stops || [];
   const cap = (s.max_range_miles || 500) / (s.vehicle_mpg || 10);
 
@@ -310,6 +321,7 @@ async function refreshHistory() {
     item.addEventListener("click", async () => {
       historyDrawer.hidden = true;
       btnHistoryToggle.setAttribute("aria-expanded", "false");
+      routeOnlyInput.checked = false;
       clearError();
       try {
         const saved = await fetchSavedRoute(r.route_id);
@@ -348,9 +360,7 @@ async function runOptimization(requestPayload) {
   try {
     const data = await optimizeRoute(requestPayload, { signal: activeController.signal });
     renderResults(data, requestPayload.reserve_miles || 0);
-    if (data.route_id) {
-      window.history.replaceState({}, "", `/map/${data.route_id}/`);
-    }
+    window.history.replaceState({}, "", data.route_id ? `/map/${data.route_id}/` : "/");
     refreshHistory();
   } catch (err) {
     if (err.name === "AbortError") return;
@@ -364,6 +374,7 @@ async function runOptimization(requestPayload) {
 form.addEventListener("submit", (e) => {
   e.preventDefault();
   const payload = {
+    route_only: routeOnlyInput.checked,
     start: startInput.value.trim(),
     finish: finishInput.value.trim(),
     initial_fuel_gallons: initialFuelInput.value === "" ? 50 : Number(initialFuelInput.value),
@@ -400,6 +411,7 @@ swapBtn.addEventListener("click", () => {
 presetChips.forEach((chip) => {
   chip.addEventListener("click", () => {
     if (isSubmitting) return;
+    routeOnlyInput.checked = false;
     startInput.value = chip.dataset.start;
     finishInput.value = chip.dataset.finish;
     syncPresetHighlight({ forceShow: true });
@@ -410,7 +422,7 @@ presetChips.forEach((chip) => {
 btnFitRoute.addEventListener("click", () => {
   activeStopNumber = null;
   stopManifest.querySelectorAll(".stop-card.is-active").forEach((el) => el.classList.remove("is-active"));
-  if (lastPayload) {
+  if (lastPayload && lastPayload.fuel_summary.status !== "unavailable") {
     renderTankChart(chartMount, lastPayload, {
       readoutEl: chartReadout,
       onSelectStop: (stopNumber) => selectStopUI(stopNumber, { scrollCard: true, focusMap: true }),
