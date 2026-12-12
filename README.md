@@ -1,6 +1,6 @@
 # Spotter Freight Dispatch Atlas — Optimal US Highway Fuel Router
 
-Production-grade **Django 6.1.4 + DRF 3.18.3** backend API and cartographic MapLibre workbench for computing minimum-cost US highway refueling schedules with **strictly 1 external routing API call** per uncached request.
+**Django 6.1.4 + DRF 3.18.3** backend API and cartographic MapLibre workbench for computing minimum-cost US highway refueling schedules with **strictly 1 external routing API call** per uncached U.S. route.
 
 ---
 
@@ -102,6 +102,16 @@ We model the fuel currently in the tank as a `collections.deque` of uncommitted 
 - `400 Bad Request` — Invalid input, unknown location, or non-US coordinates/route (`route_not_in_usa`)
 - `422 Unprocessable Entity` — Segment gap exceeds vehicle range (`unreachable_fuel_gap`)
 - `502 Bad Gateway` — Upstream routing provider unavailable (`routing_service_error`)
+
+### Worldwide map mode
+
+Select **Worldwide map only** in the workbench, or pass `"route_only": true` with your start and finish in the same POST request:
+
+```json
+{"start": "Jaipur, India", "finish": "New Delhi, India", "route_only": true}
+```
+
+The API returns a mapped driving route where the provider has connected road coverage, distance, and gallons at 10 MPG. The supplied fuel-price dataset drives the U.S. assessment workflow. Worldwide mode returns `fuel_summary.status: "unavailable"`, a null cost and no suggested stops, since it cannot price or validate refueling outside the assessment workflow. Worldwide routes are displayed immediately and are not saved to history. Coordinates avoid geocoding calls. Uncached place names can add up to two geocoding calls.
 
 ### `GET /api/v1/routes/<uuid:route_id>/`
 Returns the persisted route optimization JSON payload (`0` external calls).

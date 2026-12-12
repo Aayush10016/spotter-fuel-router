@@ -13,7 +13,7 @@ from rest_framework.views import APIView
 
 from routing.api.serializers import OptimizeRouteRequestSerializer
 from routing.models import FuelStation, PlannedRoute
-from routing.services.planner import plan_optimal_route
+from routing.services.planner import plan_optimal_route, plan_worldwide_route
 from routing.services.providers import (
     LocationNotFoundError,
     RouteNotInUSAError,
@@ -35,13 +35,16 @@ class OptimizeRouteView(APIView):
             return request.build_absolute_uri(f"/map/{route_id}/")
 
         try:
-            payload = plan_optimal_route(
-                start_input=validated["start"],
-                finish_input=validated["finish"],
-                initial_fuel_gallons=validated["initial_fuel_gallons"],
-                reserve_miles=validated["reserve_miles"],
-                build_map_url=_build_map_url,
-            )
+            if validated["route_only"]:
+                payload = plan_worldwide_route(validated["start"], validated["finish"])
+            else:
+                payload = plan_optimal_route(
+                    start_input=validated["start"],
+                    finish_input=validated["finish"],
+                    initial_fuel_gallons=validated["initial_fuel_gallons"],
+                    reserve_miles=validated["reserve_miles"],
+                    build_map_url=_build_map_url,
+                )
         except LocationNotFoundError as exc:
             return Response(
                 {"error": str(exc), "code": "location_not_found"},

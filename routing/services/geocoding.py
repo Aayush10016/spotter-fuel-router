@@ -198,10 +198,10 @@ def _parse_state_token(token: str) -> str | None:
     return STATE_NAME_TO_CODE.get(cleaned.lower())
 
 
-def _nominatim_geocode(query: str) -> ResolvedLocation:
-    """Resolve a free-form US street address via Nominatim with persistent cache."""
+def _nominatim_geocode(query: str, *, worldwide: bool = False) -> ResolvedLocation:
+    """Resolve a free-form location via Nominatim with persistent cache."""
     digest = hashlib.sha256(query.strip().lower().encode("utf-8")).hexdigest()[:24]
-    cache_key = f"geocode:nominatim:{digest}"
+    cache_key = f"geocode:nominatim:{'world' if worldwide else 'us'}:{digest}"
     cached = cache.get(cache_key)
     if cached is not None:
         if cached.get("error") == "not_usa":
@@ -225,7 +225,7 @@ def _nominatim_geocode(query: str) -> ResolvedLocation:
                 "format": "jsonv2",
                 "addressdetails": 1,
                 "limit": 5,
-                "viewbox": "-125.0,49.5,-66.5,24.5",
+                **({} if worldwide else {"countrycodes": "us"}),
             },
             headers={"User-Agent": settings.NOMINATIM_USER_AGENT},
             timeout=float(settings.REQUEST_TIMEOUT_SECONDS),
@@ -246,7 +246,7 @@ def _nominatim_geocode(query: str) -> ResolvedLocation:
         cand_lat = float(candidate["lat"])
         cand_lon = float(candidate["lon"])
         cand_cc = str(candidate.get("address", {}).get("country_code", "")).lower()
-        if cand_cc == "us" and is_us_coordinate(cand_lat, cand_lon):
+        if worldwide or (cand_cc == "us" and is_us_coordinate(cand_lat, cand_lon)):
             hit = candidate
             break
 
@@ -259,8 +259,9 @@ def _nominatim_geocode(query: str) -> ResolvedLocation:
     addr = hit.get("address", {})
 
     state_name = str(addr.get("state", "")).strip()
-    state_code = _parse_state_token(state_name) or ""
-    if not state_code:
+    is_domestic = str(addr.get("country_code", "")).lower() == "us"
+    state_code = (_parse_state_token(state_name) or "") if is_domestic else ""
+    if is_domestic and not state_code:
         _, state_code = USGazetteer.get_instance().nearest_place_info(lat, lon)
 
     city_label = (
@@ -399,3 +400,19 @@ def resolve_location(raw_input: str | dict[str, Any]) -> ResolvedLocation:
 
     # 4. Street address / landmark fallback via Nominatim
     return _nominatim_geocode(query)
+
+
+def resolve_worldwide_location(raw_input: str | dict[str, Any]) -> ResolvedLocation:
+    """Resolve coordinates or a place name without restricting the search country."""
+    if isinstance(raw_input, dict):
+        lat, lon = raw_input["lat"], raw_input["lon"]
+    else:
+        match = _COORD_STR_RE.fullmatch(raw_input)
+        if match is None:
+            return _nominatim_geocode(raw_input, worldwide=True)
+        lat, lon = map(float, match.groups())
+
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise LocationNotFoundError("Coordinates must be within latitude ±90 and longitude ±180.")
+    label = f"{lat:.5f}, {lon:.5f}"
+    return ResolvedLocation(label, label, lat, lon, "")
